@@ -4,3 +4,4 @@ android/app/build/
 android/local.properties
 android/.idea/
 *.iml
+web/node_modules/

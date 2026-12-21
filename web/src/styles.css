@@ -1,0 +1,13 @@
+@import "tailwindcss";
+@source "./components/liquid-glass";
+
+:root { color-scheme: light dark; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  font-family: "Schibsted Grotesk", system-ui, sans-serif;
+  background: #f1ece6;
+  color: #15120f;
+}
+@media (prefers-color-scheme: dark) {
+  body { background: #0e0d12; color: #f7f5f2; }
+}

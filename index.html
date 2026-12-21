@@ -138,7 +138,7 @@ async function link(t){
     for(const s of svcs){
       lines.push('Serviço '+s.uuid);
       let cs=[];try{cs=await s.getCharacteristics()}catch(e){}
-      for(const c of cs){const p=Object.entries(c.properties).filter(([,v])=>v===true).map(([k])=>k).join(',');lines.push('  '+c.uuid+'  ['+p+']')}
+      for(const c of cs){const p=['broadcast','read','writeWithoutResponse','write','notify','indicate','authenticatedSignedWrites','reliableWrite','writableAuxiliaries'].filter(k=>c.properties[k]).join(',');lines.push('  '+c.uuid+'  ['+p+']')}
     }
     diagText=lines.join('\n');$('diag').textContent=diagText;
     t.chars.alert=await getC(srv,S.alert,C.level);
@@ -208,10 +208,10 @@ function render(){
       </div>
       <label class="opt"><input type="checkbox" data-a="ring" ${t.phoneRing?'checked':''}> Celular toca quando aperto o botão da tag</label>
       <label class="opt"><input type="checkbox" data-a="lost" ${t.lostAlarm?'checked':''}> Celular avisa quando a tag desconecta</label>
-      <div class="row">
+      ${t.chars.link?`<div class="row">
         <button data-a="l0" ${on?'':'disabled'}>Desligar bipe da tag ao desconectar</button>
         <button data-a="l2" ${on?'':'disabled'}>Ligar bipe da tag</button>
-      </div>
+      </div>`:''}
       <div class="row">
         ${on?'<button data-a="off">Desconectar</button>':'<button data-a="re">Reconectar</button>'}
         <button data-a="rm">Remover</button>

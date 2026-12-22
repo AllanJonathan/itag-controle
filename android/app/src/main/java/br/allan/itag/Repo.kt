@@ -12,6 +12,8 @@ import org.json.JSONObject
 data class Tag(
     val address: String,
     val name: String,
+    val kind: String = "outro",
+    val color: Int = 0,
     val ringOnPress: Boolean = true,
     val alertOnDisconnect: Boolean = true,
     val distanceAlert: Boolean = false,
@@ -135,7 +137,7 @@ object Repo {
 
     fun add(address: String, name: String) {
         if (get(address) != null) return
-        _tags.update { it + Tag(address, name.ifBlank { "Tag" }) }
+        _tags.update { it + Tag(address, name.ifBlank { "Tag" }, color = it.size % TagColors.all.size) }
         save()
     }
 
@@ -175,7 +177,7 @@ object Repo {
     private fun save() {
         val arr = JSONArray(_tags.value.map {
             JSONObject()
-                .put("a", it.address).put("n", it.name)
+                .put("a", it.address).put("n", it.name).put("k", it.kind).put("c", it.color)
                 .put("ring", it.ringOnPress).put("disc", it.alertOnDisconnect)
                 .put("dist", it.distanceAlert).put("thr", it.rssiThreshold)
                 .putOpt("la", it.lastLat).putOpt("lo", it.lastLon).putOpt("seen", it.lastSeen)
@@ -190,6 +192,8 @@ object Repo {
             Tag(
                 address = o.getString("a"),
                 name = o.optString("n", "Tag"),
+                kind = o.optString("k", "outro"),
+                color = o.optInt("c", i % TagColors.all.size),
                 ringOnPress = o.optBoolean("ring", true),
                 alertOnDisconnect = o.optBoolean("disc", true),
                 distanceAlert = o.optBoolean("dist", false),

@@ -102,7 +102,7 @@ fun AppScreen() {
     }
     var granted by remember { mutableStateOf(allGranted()) }
     var scanning by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf<Tag?>(null) }
+    var renaming by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<Tag?>(null) }
     var mapFor by remember { mutableStateOf<String?>(null) }
 
@@ -184,7 +184,7 @@ fun AppScreen() {
             }
 
             items(tags, key = { it.address }) { t ->
-                TagCard(t, onRename = { renaming = t }, onRemove = { removing = t }, onWhere = { mapFor = t.address })
+                TagCard(t, onRename = { renaming = t.address }, onRemove = { removing = t }, onWhere = { mapFor = t.address })
             }
 
             if (events.isNotEmpty()) {
@@ -226,8 +226,8 @@ fun AppScreen() {
 
     mapFor?.let { addr -> LossScreen(addr) { mapFor = null } }
 
-    if (scanning) ScanDialog(onClose = { scanning = false })
-    renaming?.let { t -> RenameDialog(t) { renaming = null } }
+    if (scanning) ScanDialog(onClose = { scanning = false }, onAdded = { addr -> scanning = false; renaming = addr })
+    renaming?.let { addr -> tags.firstOrNull { it.address == addr }?.let { t -> PersonalizeDialog(t) { renaming = null } } }
     removing?.let { t ->
         GlassDialog(onDismiss = { removing = null }) {
             Text("Remover ${t.name}?", fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -276,10 +276,12 @@ fun TagCard(t: Tag, onRename: () -> Unit, onRemove: () -> Unit, onWhere: () -> U
     val c = LocalGlassColors.current
     GlassPanel {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                t.name, fontSize = 26.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f).clickable { onRename() }
-            )
+            TagAvatar(t, 52.dp, Modifier.clickable { onRename() })
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f).clickable { onRename() }) {
+                Text(t.name, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(Kinds.of(t.kind).label, fontSize = 13.sp, color = c.mute)
+            }
             GlassPill(if (t.connected) "Conectada" else "Procurando", if (t.connected) Glass.Ok else Glass.Amber)
         }
         Spacer(Modifier.height(10.dp))
@@ -342,7 +344,7 @@ fun TagCard(t: Tag, onRename: () -> Unit, onRemove: () -> Unit, onWhere: () -> U
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassButton("Renomear", onRename)
+            GlassButton("Personalizar", onRename)
             GlassButton("Remover", onRemove)
         }
     }
@@ -365,15 +367,41 @@ fun GlassDialog(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Un
     }
 }
 
+/** Ícone do tipo de objeto num círculo com a cor da tag. */
 @Composable
-fun RenameDialog(t: Tag, onClose: () -> Unit) {
+fun TagAvatar(t: Tag, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    val color = TagColors.of(t.color)
+    Box(
+        modifier.size(size).background(color.copy(alpha = .9f), CircleShape)
+            .border(1.5.dp, Color.White.copy(alpha = .7f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(Kinds.of(t.kind).emoji, fontSize = (size.value * .48f).sp)
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun PersonalizeDialog(t: Tag, onClose: () -> Unit) {
     val c = LocalGlassColors.current
     var name by remember { mutableStateOf(t.name) }
+    var kind by remember { mutableStateOf(t.kind) }
+    var color by remember { mutableIntStateOf(t.color) }
+    val preview = t.copy(name = name, kind = kind, color = color)
     GlassDialog(onDismiss = onClose) {
-        Text("Nome da tag", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(14.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TagAvatar(preview, 56.dp)
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text("Personalizar", fontSize = 13.sp, color = c.mute)
+                Text(name.ifBlank { "Sem nome" }, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("Nome", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
         BasicTextField(
-            value = name, onValueChange = { name = it }, singleLine = true,
+            value = name, onValueChange = { name = it.take(24) }, singleLine = true,
             textStyle = TextStyle(color = c.ink, fontSize = 17.sp),
             cursorBrush = SolidColor(Glass.Brick),
             modifier = Modifier.fillMaxWidth()
@@ -382,10 +410,46 @@ fun RenameDialog(t: Tag, onClose: () -> Unit) {
                 .padding(horizontal = 18.dp, vertical = 14.dp)
         )
         Spacer(Modifier.height(16.dp))
+        Text("Onde ela está presa", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Kinds.all.forEach { k ->
+                val on = k.id == kind
+                Column(
+                    Modifier.width(64.dp)
+                        .background(if (on) TagColors.of(color).copy(alpha = .22f) else c.ink.copy(alpha = .05f), RoundedCornerShape(16.dp))
+                        .border(1.5.dp, if (on) TagColors.of(color) else Color.Transparent, RoundedCornerShape(16.dp))
+                        .clickable {
+                            // Troca o nome junto só se ainda for um nome genérico
+                            if (Kinds.isDefaultName(name)) name = k.label
+                            kind = k.id
+                        }
+                        .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(k.emoji, fontSize = 24.sp)
+                    Text(k.label, fontSize = 10.sp, maxLines = 1, color = c.ink)
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("Cor", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TagColors.all.forEachIndexed { i, col ->
+                Box(
+                    Modifier.size(32.dp).background(col, CircleShape)
+                        .border(if (i == color) 3.dp else 0.dp, c.ink, CircleShape)
+                        .clickable { color = i }
+                )
+            }
+        }
+        Spacer(Modifier.height(20.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassButton("Cancelar", onClose, Modifier.weight(1f))
             GlassButton("Salvar", {
-                Repo.edit(t.address) { it.copy(name = name.trim().ifBlank { t.name }) }; onClose()
+                Repo.edit(t.address) { it.copy(name = name.trim().ifBlank { Kinds.of(kind).label }, kind = kind, color = color) }
+                onClose()
             }, Modifier.weight(1f), accent = Glass.Brick)
         }
     }
@@ -395,7 +459,7 @@ data class Found(val address: String, val name: String, val rssi: Int, val likel
 
 @SuppressLint("MissingPermission")
 @Composable
-fun ScanDialog(onClose: () -> Unit) {
+fun ScanDialog(onClose: () -> Unit, onAdded: (String) -> Unit) {
     val ctx = LocalContext.current
     val c = LocalGlassColors.current
     val found = remember { mutableStateMapOf<String, Found>() }
@@ -442,7 +506,7 @@ fun ScanDialog(onClose: () -> Unit) {
                         .clickable {
                             Repo.add(f.address, f.name.ifBlank { "Tag" })
                             TagService.sync(ctx)
-                            onClose()
+                            onAdded(f.address)
                         }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically

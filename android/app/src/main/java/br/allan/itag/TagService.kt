@@ -288,7 +288,7 @@ class TagService : Service() {
                 Repo.log("${t.name}: botão apertado")
                 when {
                     Alarm.ringing -> Alarm.stop()
-                    t.ringOnPress -> Alarm.start(this@TagService, "Botão da ${t.name} apertado")
+                    t.ringOnPress -> Alarm.start(this@TagService, "${t.name}: botão apertado")
                 }
             }
         }

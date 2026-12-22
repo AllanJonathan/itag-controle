@@ -108,6 +108,7 @@ fun LossScreen(address: String, onClose: () -> Unit) {
             .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
     ) {
         Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            tag?.let { TagAvatar(it, 44.dp); Spacer(Modifier.width(12.dp)) }
             Column(Modifier.weight(1f)) {
                 Text(tag?.name ?: "Tag", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = c.ink)
                 Text("Onde ela foi vista por último", fontSize = 14.sp, color = c.mute)

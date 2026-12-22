@@ -15,6 +15,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.Handler
@@ -51,6 +52,12 @@ class TagService : Service() {
         val SVC_BAT = uuid16(0x180F)
         val CHR_BAT = uuid16(0x2A19)
         val CCCD = uuid16(0x2902)
+        /** Sinal a partir do qual a tag está bem perto (poucos metros). */
+        const val STRONG_RSSI = -75
+        /** Sinal abaixo do qual a tag está no limite do alcance. */
+        const val WEAK_RSSI = -88
+        private const val TRAIL_MAX = 240
+        private const val TRAIL_WINDOW_MS = 45 * 60_000L
 
         fun sync(ctx: Context) = send(ctx, Intent(ctx, TagService::class.java).setAction(ACTION_SYNC))
         fun beep(ctx: Context, addr: String, level: Int) = send(
@@ -65,6 +72,46 @@ class TagService : Service() {
 
     private val main = Handler(Looper.getMainLooper())
     private val conns = mutableMapOf<String, Conn>()
+
+    // ---- trajeto: posição do celular enquanto alguma tag está conectada ----
+    private var lastLoc: Location? = null
+    private var tracking = false
+    private val locListener = LocationListener { loc -> onLocation(loc) }
+
+    private fun hasLocPerm() = ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /** Liga o GPS/rede só enquanto houver tag conectada, para poupar bateria. */
+    private fun updateTracking() {
+        val any = conns.values.any { Repo.get(it.addr)?.connected == true }
+        val lm = getSystemService(LocationManager::class.java) ?: return
+        if (any && !tracking && hasLocPerm()) {
+            val providers = if (Build.VERSION.SDK_INT >= 31 && lm.hasProvider(LocationManager.FUSED_PROVIDER))
+                listOf(LocationManager.FUSED_PROVIDER)
+            else listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).filter {
+                runCatching { lm.isProviderEnabled(it) }.getOrDefault(false)
+            }
+            providers.forEach { p ->
+                runCatching { lm.requestLocationUpdates(p, 15_000L, 8f, locListener, Looper.getMainLooper()) }
+            }
+            tracking = providers.isNotEmpty()
+            if (!tracking) Repo.log("Localização do celular desligada: o último local das tags não será gravado")
+        } else if (!any && tracking) {
+            runCatching { lm.removeUpdates(locListener) }
+            tracking = false
+        }
+    }
+
+    private fun onLocation(loc: Location) {
+        // Ignora leituras muito imprecisas quando já há uma melhor e recente
+        val prev = lastLoc
+        if (prev != null && loc.accuracy > 150 && prev.accuracy < loc.accuracy &&
+            loc.time - prev.time < 60_000) return
+        lastLoc = loc
+        conns.values.forEach { c ->
+            if (Repo.get(c.addr)?.connected == true) c.addPoint(loc)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -84,6 +131,8 @@ class TagService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { getSystemService(LocationManager::class.java)?.removeUpdates(locListener) }
+        tracking = false
         conns.values.forEach { it.close() }
         conns.clear()
         super.onDestroy()
@@ -174,17 +223,39 @@ class TagService : Service() {
         }.onFailure { main.removeCallbacks(fallback); if (!done) { done = true; onResult(best) } }
     }
 
-    private fun recordLastSeen(addr: String, reason: String) {
+    /**
+     * Registra uma perda de sinal: onde o celular estava, o último ponto com sinal forte,
+     * desde quando o sinal vinha fraco e o trajeto dos minutos anteriores.
+     */
+    private fun recordLoss(conn: Conn, reason: String) {
+        val addr = conn.addr
         val now = System.currentTimeMillis()
+        val trail = conn.trail.toList()
+        val strong = trail.lastOrNull { (it.rssi ?: -127) >= STRONG_RSSI }
+        // Início da sequência final de pontos com sinal fraco
+        var weakSince: Long? = null
+        for (p in trail.asReversed()) {
+            if ((p.rssi ?: -127) < WEAK_RSSI) weakSince = p.time else break
+        }
         Repo.edit(addr) { it.copy(lastSeen = now) }
         lastLocation { loc ->
-            if (loc != null) {
-                Repo.edit(addr) { it.copy(lastLat = loc.latitude, lastLon = loc.longitude) }
-                Repo.log(reason, loc.latitude, loc.longitude)
+            val l = loc ?: lastLoc
+            Repo.addLoss(
+                addr,
+                LossRecord(
+                    time = now, reason = reason,
+                    lat = l?.latitude, lon = l?.longitude, acc = l?.accuracy,
+                    strong = strong, weakSince = weakSince, trail = trail,
+                )
+            )
+            if (l != null) {
+                Repo.edit(addr) { it.copy(lastLat = l.latitude, lastLon = l.longitude) }
+                Repo.log(reason, l.latitude, l.longitude)
             } else {
                 Repo.log("$reason (local indisponível)")
             }
         }
+        conn.trail.clear()
     }
 
     /** Uma conexão GATT com fila de operações (o Android só aceita uma operação por vez). */
@@ -199,6 +270,13 @@ class TagService : Service() {
         var rssiEma: Double? = null
         var lowCount = 0
         var farAlerted = false
+        val trail = ArrayDeque<TrailPoint>()
+
+        fun addPoint(loc: Location) {
+            trail.addLast(TrailPoint(loc.latitude, loc.longitude, loc.accuracy, System.currentTimeMillis(), rssiEma?.toInt()))
+            val cutoff = System.currentTimeMillis() - TRAIL_WINDOW_MS
+            while (trail.size > TRAIL_MAX || (trail.isNotEmpty() && trail.first().time < cutoff)) trail.removeFirst()
+        }
 
         val pressTimer = Runnable {
             val n = presses; presses = 0
@@ -337,7 +415,7 @@ class TagService : Service() {
                 if (lowCount >= 3 && !farAlerted) {
                     farAlerted = true
                     Alarm.start(this@TagService, "${t.name} está se afastando")
-                    recordLastSeen(addr, "${t.name} se afastando")
+                    recordLoss(this@Conn, "${t.name} se afastando")
                 }
             } else if (ema > t.rssiThreshold + 5) {
                 lowCount = 0
@@ -358,6 +436,9 @@ class TagService : Service() {
                         Repo.log(if (back) "${name(addr)} reconectada" else "${name(addr)} conectada")
                         if (back && Alarm.ringing && Repo.alarm.value?.contains(name(addr)) == true) Alarm.stop()
                         refreshNotification()
+                        if (back) Repo.markFound(addr)
+                        updateTracking()
+                        lastLoc?.let { if (System.currentTimeMillis() - it.time < 60_000) addPoint(it) }
                         g.discoverServices()
                     } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                         val wasConnected = Repo.get(addr)?.connected == true
@@ -366,12 +447,13 @@ class TagService : Service() {
                         rssiEma = null; lowCount = 0; farAlerted = false
                         Repo.live(addr) { it.copy(connected = false, rssi = null) }
                         refreshNotification()
+                        updateTracking()
                         if (wasConnected) {
                             val t = Repo.get(addr)
                             if (t?.alertOnDisconnect == true) {
                                 Alarm.start(this@TagService, "${t.name} perdeu a conexão")
                             }
-                            recordLastSeen(addr, "${name(addr)} perdeu a conexão")
+                            recordLoss(this@Conn, "${name(addr)} perdeu a conexão")
                         }
                         reopenLater()
                     }

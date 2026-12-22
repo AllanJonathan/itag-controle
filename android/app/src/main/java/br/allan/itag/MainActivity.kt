@@ -104,6 +104,7 @@ fun AppScreen() {
     var scanning by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Tag?>(null) }
     var removing by remember { mutableStateOf<Tag?>(null) }
+    var mapFor by remember { mutableStateOf<String?>(null) }
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         granted = allGranted()
@@ -117,7 +118,7 @@ fun AppScreen() {
         if (!granted) permLauncher.launch(neededPermissions()) else TagService.sync(ctx)
     }
 
-    Box(Modifier.fillMaxSize()) {
+    if (mapFor == null) Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -183,7 +184,7 @@ fun AppScreen() {
             }
 
             items(tags, key = { it.address }) { t ->
-                TagCard(t, onRename = { renaming = t }, onRemove = { removing = t })
+                TagCard(t, onRename = { renaming = t }, onRemove = { removing = t }, onWhere = { mapFor = t.address })
             }
 
             if (events.isNotEmpty()) {
@@ -222,6 +223,8 @@ fun AppScreen() {
             GlassButton("+  Adicionar tag", { scanning = true }, Modifier.widthIn(min = 220.dp), accent = Glass.Brick)
         }
     }
+
+    mapFor?.let { addr -> LossScreen(addr) { mapFor = null } }
 
     if (scanning) ScanDialog(onClose = { scanning = false })
     renaming?.let { t -> RenameDialog(t) { renaming = null } }
@@ -268,7 +271,7 @@ fun signalText(rssi: Int?): String = when {
 }
 
 @Composable
-fun TagCard(t: Tag, onRename: () -> Unit, onRemove: () -> Unit) {
+fun TagCard(t: Tag, onRename: () -> Unit, onRemove: () -> Unit, onWhere: () -> Unit) {
     val ctx = LocalContext.current
     val c = LocalGlassColors.current
     GlassPanel {
@@ -325,10 +328,20 @@ fun TagCard(t: Tag, onRename: () -> Unit, onRemove: () -> Unit) {
             )
         }
         Spacer(Modifier.height(12.dp))
+        val lastLoss = Repo.losses.collectAsStateWithLifecycle().value[t.address]?.firstOrNull()
+        if (lastLoss != null && lastLoss.foundAt == null && !t.connected) {
+            Text(
+                "Perdeu o sinal às ${time(lastLoss.time)}",
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Glass.Brick,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+        GlassButton(
+            if (!t.connected && lastLoss != null) "Onde ela está?" else "Último local e radar",
+            onWhere, Modifier.fillMaxWidth(), accent = if (!t.connected && lastLoss != null) Glass.Brick else null
+        )
+        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (t.lastLat != null && t.lastLon != null) {
-                GlassButton("Último local", { openMap(ctx, t.lastLat, t.lastLon) })
-            }
             GlassButton("Renomear", onRename)
             GlassButton("Remover", onRemove)
         }

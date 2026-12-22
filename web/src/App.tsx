@@ -4,7 +4,7 @@ import { Switch } from '@/components/liquid-glass/controls/Switch'
 import { GlassToaster, toast } from '@/components/liquid-glass/glass-toast'
 import {
   beep, bluetoothAvailable, clearLog, connect, disconnect, reconnect, remove,
-  setNotice, setOption, stopAlarm, unlockAudio, useBle, type TagView,
+  probe, setNotice, setOption, stopAlarm, unlockAudio, useBle, type TagView,
 } from './ble'
 
 const BRICK = '#e0462b'
@@ -167,7 +167,10 @@ export default function App() {
           <summary className="cursor-pointer text-[17px] font-bold">Diagnóstico Bluetooth</summary>
           <p className="mt-2 text-[14px] opacity-70">Serviços que a tag oferece. Útil para depurar o app Android.</p>
           <pre className="mt-3 overflow-x-auto text-[12px] whitespace-pre-wrap opacity-80">{s.diag || 'Conecte uma tag para listar.'}</pre>
-          <div className="mt-3"><GlassButton size="sm" onClick={copyDiag}>{copied ? 'Copiado' : 'Copiar diagnóstico'}</GlassButton></div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <GlassButton size="sm" onClick={probe}>Ler canais da tag</GlassButton>
+            <GlassButton size="sm" onClick={copyDiag}>{copied ? 'Copiado' : 'Copiar diagnóstico'}</GlassButton>
+          </div>
         </details>
 
         <p className="mt-4 self-center rounded-full bg-black/55 px-4 py-2 text-center text-[13px] text-white">

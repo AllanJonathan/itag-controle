@@ -262,4 +262,28 @@ if (import.meta.env.VITE_DEMO) {
   state = { ...state, tags: [fake], log: [{ time: Date.now(), text: 'iTAG conectada' }] }
 }
 
+/** Lê (sem gravar nada) todas as características legíveis e mostra o valor em hex e texto. */
+export async function probe() {
+  const t = [...tags.values()].find((x) => x.dev.gatt?.connected)
+  if (!t) { log('Conecte uma tag antes de ler os canais.'); return }
+  const out = [`== Leitura dos canais (${t.name}) ==`, `ID desta tag neste navegador: ${t.dev.id}`]
+  try {
+    const srv = t.dev.gatt!
+    for (const s of await srv.getPrimaryServices()) {
+      for (const c of await s.getCharacteristics()) {
+        if (!c.properties.read) continue
+        try {
+          const v = await c.readValue()
+          const bytes = [...new Uint8Array(v.buffer)]
+          const hex = bytes.map((b) => b.toString(16).padStart(2, '0')).join(' ')
+          const txt = bytes.map((b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : '.')).join('')
+          out.push(`${c.uuid.slice(4, 8)}  ${bytes.length}B  hex: ${hex || '(vazio)'}  texto: ${txt}`)
+        } catch (e) { out.push(`${c.uuid.slice(4, 8)}  erro: ${(e as Error).message}`) }
+      }
+    }
+  } catch (e) { out.push('Falha: ' + (e as Error).message) }
+  emit({ diag: state.diag + '\n\n' + out.join('\n') })
+  log('Canais lidos. Veja o diagnóstico.')
+}
+
 export function clearLog() { emit({ log: [] }) }
